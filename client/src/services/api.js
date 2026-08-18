@@ -34,7 +34,12 @@ api.interceptors.response.use(
 );
 
 export const healthCheck = async () => {
+  return await api.get('/v1/health');
+};
+
+export const legacyHealthCheck = async () => {
   return await api.get('/health');
 };
 
 export default api;
+

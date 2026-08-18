@@ -3,11 +3,33 @@ declare(strict_types=1);
 
 namespace App\Core;
 
-use App\Helpers\Response;
+use App\Exceptions\MethodNotAllowedException;
+use App\Exceptions\NotFoundException;
+use App\Middleware\MiddlewareInterface;
 
 class Router
 {
     private array $routes = [];
+    private array $groupStack = [];
+    private array $globalMiddleware = [];
+
+    public function use(string|callable|MiddlewareInterface $middleware): self
+    {
+        $this->globalMiddleware[] = $middleware;
+        return $this;
+    }
+
+    public function group(string $prefix, callable $callback, array $middleware = []): void
+    {
+        $this->groupStack[] = [
+            'prefix' => '/' . trim($prefix, '/'),
+            'middleware' => $middleware
+        ];
+
+        $callback($this);
+
+        array_pop($this->groupStack);
+    }
 
     public function get(string $path, callable|array $handler, array $middleware = []): void
     {
@@ -34,72 +56,139 @@ class Router
         $this->addRoute('DELETE', $path, $handler, $middleware);
     }
 
+    public function options(string $path, callable|array $handler, array $middleware = []): void
+    {
+        $this->addRoute('OPTIONS', $path, $handler, $middleware);
+    }
+
+    public function any(string $path, callable|array $handler, array $middleware = []): void
+    {
+        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as $method) {
+            $this->addRoute($method, $path, $handler, $middleware);
+        }
+    }
+
     private function addRoute(string $method, string $path, callable|array $handler, array $middleware): void
     {
+        $fullPath = '';
+        $groupMiddleware = [];
+
+        foreach ($this->groupStack as $group) {
+            $fullPath .= $group['prefix'];
+            if (!empty($group['middleware'])) {
+                $groupMiddleware = array_merge($groupMiddleware, $group['middleware']);
+            }
+        }
+
+        $fullPath .= '/' . trim($path, '/');
+        $normalizedPath = '/' . trim($fullPath, '/');
+        if ($normalizedPath === '//' || $normalizedPath === '') {
+            $normalizedPath = '/';
+        }
+
+        $combinedMiddleware = array_merge($this->globalMiddleware, $groupMiddleware, $middleware);
+
         $this->routes[] = [
-            'method' => $method,
-            'path' => '/' . trim($path, '/'),
+            'method' => strtoupper($method),
+            'path' => $normalizedPath,
             'handler' => $handler,
-            'middleware' => $middleware
+            'middleware' => $combinedMiddleware
         ];
     }
 
-    public function dispatch(string $requestMethod, string $requestUri): void
+    /**
+     * Dispatch HTTP request.
+     */
+    public function dispatch(Request $request): void
     {
-        // Parse URI and strip query strings
-        $path = parse_url($requestUri, PHP_URL_PATH) ?? '/';
-        $path = '/' . trim($path, '/');
+        $requestMethod = $request->getMethod();
+        $requestPath = $request->getPath();
 
-        // Handle script subfolder paths if served under a subdirectory
-        $scriptName = dirname($_SERVER['SCRIPT_NAME'] ?? '');
-        if ($scriptName !== '/' && $scriptName !== '\\' && str_starts_with($path, $scriptName)) {
-            $path = substr($path, strlen($scriptName));
-            $path = '/' . trim($path, '/');
-        }
+        $matchingPathRoutes = [];
 
         foreach ($this->routes as $route) {
-            if ($route['method'] !== $requestMethod) {
-                continue;
-            }
-
             $pattern = preg_replace('/\{([a-zA-Z0-9_]+)\}/', '(?P<$1>[^/]+)', $route['path']);
             $pattern = '#^' . $pattern . '$#';
 
-            if (preg_match($pattern, $path, $matches)) {
-                $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
+            if (preg_match($pattern, $requestPath, $matches)) {
+                $matchingPathRoutes[] = $route;
 
-                // Run route middleware if any
-                foreach ($route['middleware'] as $mw) {
-                    if (is_callable($mw)) {
-                        $mw();
-                    } elseif (is_string($mw) && class_exists($mw) && method_exists($mw, 'handle')) {
-                        $mw::handle();
+                if ($route['method'] === $requestMethod) {
+                    $routeParams = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
+                    $request->setRouteParams($routeParams);
+
+                    // Execute Middleware Pipeline
+                    foreach ($route['middleware'] as $mw) {
+                        $this->executeMiddleware($mw, $request);
                     }
-                }
 
-                // Dispatch handler
-                $handler = $route['handler'];
-                if (is_callable($handler)) {
-                    $handler($params);
+                    // Execute Handler
+                    $this->executeHandler($route['handler'], $request, $routeParams);
                     return;
                 }
+            }
+        }
 
-                if (is_array($handler) && count($handler) === 2) {
-                    [$class, $method] = $handler;
-                    if (class_exists($class)) {
-                        $instance = new $class();
-                        if (method_exists($instance, $method)) {
-                            $instance->$method($params);
-                            return;
-                        }
-                    }
-                }
+        // If path exists under other HTTP methods -> 405 Method Not Allowed
+        if (!empty($matchingPathRoutes)) {
+            $allowedMethods = array_unique(array_column($matchingPathRoutes, 'method'));
+            throw new MethodNotAllowedException(
+                "Method {$requestMethod} is not allowed for route {$requestPath}.",
+                $allowedMethods
+            );
+        }
 
-                Response::serverError("Handler not found for route: {$path}");
+        // 404 Route Not Found
+        throw new NotFoundException("Route {$requestMethod} {$requestPath} not found");
+    }
+
+    private function executeMiddleware(mixed $mw, Request $request): void
+    {
+        if (is_callable($mw)) {
+            $mw($request);
+            return;
+        }
+
+        if (is_string($mw) && class_exists($mw)) {
+            $instance = new $mw();
+            if ($instance instanceof MiddlewareInterface) {
+                $instance->process($request);
+                return;
+            }
+            if (method_exists($instance, 'handle')) {
+                $instance->handle($request);
                 return;
             }
         }
 
-        Response::notFound("Route {$requestMethod} {$path} not found");
+        if ($mw instanceof MiddlewareInterface) {
+            $mw->process($request);
+        }
+    }
+
+    private function executeHandler(mixed $handler, Request $request, array $routeParams): void
+    {
+        if (is_callable($handler)) {
+            $handler($request, $routeParams);
+            return;
+        }
+
+        if (is_array($handler) && count($handler) === 2) {
+            [$class, $method] = $handler;
+            if (class_exists($class)) {
+                $instance = new $class();
+                if (method_exists($instance, $method)) {
+                    $instance->$method($request, $routeParams);
+                    return;
+                }
+            }
+        }
+
+        Response::serverError('Handler misconfigured or method does not exist');
+    }
+
+    public function getRoutes(): array
+    {
+        return $this->routes;
     }
 }

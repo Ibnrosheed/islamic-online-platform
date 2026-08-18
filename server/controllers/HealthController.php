@@ -4,32 +4,34 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Config\Database;
+use App\Core\Controller;
+use App\Core\Request;
 use App\Helpers\Env;
-use App\Helpers\Response;
 
-class HealthController
+class HealthController extends Controller
 {
-    public function check(): void
+    public function check(Request $request): void
     {
         $dbStatus = Database::testServerConnection();
 
         $data = [
             'status' => 'healthy',
-            'app' => [
-                'name' => Env::get('APP_NAME', 'Islamic Online Learning Platform'),
+            'api' => [
+                'name' => Env::get('APP_NAME', 'Islamic Online Learning Platform API'),
+                'version' => 'v1',
                 'environment' => Env::get('APP_ENV', 'development'),
+                'serverTime' => gmdate('Y-m-d\TH:i:s\Z'),
                 'phpVersion' => PHP_VERSION,
-                'serverTime' => gmdate('Y-m-d H:i:s T')
             ],
             'database' => [
-                'type' => 'MySQL / PDO',
+                'type' => 'MySQL / PDO (InnoDB)',
                 'connected' => $dbStatus['connected'],
                 'serverVersion' => $dbStatus['version'],
                 'message' => $dbStatus['message']
             ],
-            'phase' => 'Phase 2 — Project Setup & Environment Verification'
+            'phase' => 'Phase 4 — Core PHP Backend Foundation & API Architecture'
         ];
 
-        Response::success('Core PHP API Server is active and operational', $data);
+        $this->success('Core PHP API Server is active and operational', $data);
     }
 }

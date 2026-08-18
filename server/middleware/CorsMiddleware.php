@@ -3,13 +3,19 @@ declare(strict_types=1);
 
 namespace App\Middleware;
 
+use App\Core\Request;
 use App\Helpers\Env;
 
-class CorsMiddleware
+class CorsMiddleware implements MiddlewareInterface
 {
+    public function process(Request $request): void
+    {
+        self::handle();
+    }
+
     public static function handle(): void
     {
-        $allowedOriginsStr = (string) Env::get('ALLOWED_ORIGINS', 'http://localhost:5173,http://localhost:3000');
+        $allowedOriginsStr = (string) Env::get('ALLOWED_ORIGINS', 'http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173');
         $allowedOrigins = array_map('trim', explode(',', $allowedOriginsStr));
         
         $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
@@ -17,7 +23,8 @@ class CorsMiddleware
         if (in_array($origin, $allowedOrigins, true)) {
             header("Access-Control-Allow-Origin: {$origin}");
             header('Access-Control-Allow-Credentials: true');
-        } elseif (Env::get('APP_ENV') === 'development' && empty($origin)) {
+        } elseif (Env::get('APP_ENV', 'development') === 'development' && empty($origin)) {
+            // Development CLI or direct access
             header('Access-Control-Allow-Origin: *');
         }
 
@@ -27,7 +34,7 @@ class CorsMiddleware
 
         // Handle preflight OPTIONS request
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-        if ($method === 'OPTIONS') {
+        if (strtoupper($method) === 'OPTIONS') {
             http_response_code(204);
             exit;
         }

@@ -1,5 +1,18 @@
 import axios from 'axios';
 
+let authToken = localStorage.getItem('access_token') || null;
+
+export const setAuthToken = (token) => {
+  authToken = token;
+  if (token) {
+    localStorage.setItem('access_token', token);
+  } else {
+    localStorage.removeItem('access_token');
+  }
+};
+
+export const getAuthToken = () => authToken;
+
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
   headers: {
@@ -13,7 +26,9 @@ const api = axios.create({
 // Request Interceptor
 api.interceptors.request.use(
   (config) => {
-    // Phase 5 will inject the Authorization Bearer token here
+    if (authToken) {
+      config.headers.Authorization = `Bearer ${authToken}`;
+    }
     return config;
   },
   (error) => Promise.reject(error)
@@ -23,7 +38,6 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response.data,
   (error) => {
-    // Unified error response handling
     const customError = {
       message: error.response?.data?.message || error.message || 'An unexpected error occurred',
       statusCode: error.response?.status || 500,
@@ -42,4 +56,3 @@ export const legacyHealthCheck = async () => {
 };
 
 export default api;
-

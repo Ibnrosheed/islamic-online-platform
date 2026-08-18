@@ -107,10 +107,14 @@ class Validator
 
             case 'min':
                 $min = (int) ($params[0] ?? 0);
-                if (is_string($value) && mb_strlen($value) < $min) {
-                    $this->addError($field, 'min', "The {$field} must be at least {$min} characters.");
-                } elseif (is_numeric($value) && (float)$value < $min) {
-                    $this->addError($field, 'min', "The {$field} must be at least {$min}.");
+                if (is_string($value)) {
+                    if (mb_strlen($value) < $min) {
+                        $this->addError($field, 'min', "The {$field} must be at least {$min} characters.");
+                    }
+                } elseif (is_int($value) || is_float($value)) {
+                    if ($value < $min) {
+                        $this->addError($field, 'min', "The {$field} must be at least {$min}.");
+                    }
                 } elseif (is_array($value) && count($value) < $min) {
                     $this->addError($field, 'min', "The {$field} must contain at least {$min} items.");
                 }
@@ -118,10 +122,14 @@ class Validator
 
             case 'max':
                 $max = (int) ($params[0] ?? PHP_INT_MAX);
-                if (is_string($value) && mb_strlen($value) > $max) {
-                    $this->addError($field, 'max', "The {$field} must not exceed {$max} characters.");
-                } elseif (is_numeric($value) && (float)$value > $max) {
-                    $this->addError($field, 'max', "The {$field} must not exceed {$max}.");
+                if (is_string($value)) {
+                    if (mb_strlen($value) > $max) {
+                        $this->addError($field, 'max', "The {$field} must not exceed {$max} characters.");
+                    }
+                } elseif (is_int($value) || is_float($value)) {
+                    if ($value > $max) {
+                        $this->addError($field, 'max', "The {$field} must not exceed {$max}.");
+                    }
                 } elseif (is_array($value) && count($value) > $max) {
                     $this->addError($field, 'max', "The {$field} must not contain more than {$max} items.");
                 }

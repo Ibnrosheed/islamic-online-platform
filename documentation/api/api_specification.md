@@ -6,11 +6,31 @@
 * **Base URL**: `http://localhost:8000/api/v1`
 * **Root Info Endpoint**: `http://localhost:8000/api`
 * **Default Content-Type**: `application/json; charset=utf-8`
-* **Authentication**: Bearer JWT (To be activated in Phase 5)
+* **Authentication Strategy**: Dual-Token Strategy (Short-lived RFC 7519 HS256 JWT Access Token + Rotating Hashed Refresh Token)
 
 ---
 
-## 2. Standard JSON Response Formats
+## 2. Authentication Architecture
+
+### 2.1 Token Strategy
+* **Access Token**:
+  * Format: RFC 7519 JSON Web Token (`typ: JWT`, `alg: HS256`)
+  * Lifetime: 15 minutes (900 seconds)
+  * Claims: `sub` (User ID), `email`, `role_id`, `role`, `iss`, `iat`, `exp`, `jti`
+  * Header: `Authorization: Bearer <accessToken>`
+* **Refresh Token**:
+  * Format: 256-bit cryptographically secure random string (`bin2hex(random_bytes(32))`)
+  * Lifetime: 7 days (604,800 seconds)
+  * Storage: SHA-256 hash stored in `refresh_tokens` table; raw token returned to client and never stored plain in database.
+  * Rotation: Revoked immediately upon use in `/auth/refresh` and replaced with a newly minted pair.
+  * Revocation: Revoked on explicit logout, password change, and account suspension.
+* **Password Hashing**:
+  * Algorithm: Bcrypt via PHP's native `password_hash($password, PASSWORD_BCRYPT, ['cost' => 12])`
+  * Rehash Check: Automatic cost/algorithm upgrade on successful login via `password_needs_rehash()`.
+
+---
+
+## 3. Standard JSON Response Formats
 
 All API responses strictly adhere to a consistent JSON envelope.
 
@@ -21,13 +41,7 @@ All API responses strictly adhere to a consistent JSON envelope.
   "statusCode": 200,
   "message": "Request was successful",
   "timestamp": "2026-08-18T08:00:00Z",
-  "data": { ... },
-  "meta": {
-    "currentPage": 1,
-    "perPage": 20,
-    "total": 100,
-    "totalPages": 5
-  }
+  "data": { ... }
 }
 ```
 
@@ -40,102 +54,38 @@ All API responses strictly adhere to a consistent JSON envelope.
   "timestamp": "2026-08-18T08:00:00Z",
   "errors": {
     "email": ["The email must be a valid email address."],
-    "role": ["The role field is required."]
+    "password": ["The password must be at least 8 characters."]
   }
 }
 ```
 
-### C. Client Error Response (`400`, `401`, `403`, `404`, `405`, `409`, `429`)
+### C. Client & Auth Error Response (`400`, `401`, `403`, `404`, `405`, `409`, `429`)
 ```json
 {
   "success": false,
-  "statusCode": 404,
-  "message": "Route GET /api/v1/unknown not found",
+  "statusCode": 401,
+  "message": "Invalid email or password.",
   "timestamp": "2026-08-18T08:00:00Z"
 }
 ```
 
-### D. Server Error Response (`500 Internal Server Error`)
-* **Production**: Generic message, no stack trace or SQL leakage.
-* **Development**: Includes exception class, file, line, and stack trace when `APP_DEBUG=true` or `APP_ENV=development`.
-
 ---
 
-## 3. Standard HTTP Status Codes
+## 4. Implemented Authentication Endpoints
 
-| Code | Status | Usage |
-|---|---|---|
-| `200` | OK | Successful GET, PUT, PATCH request |
-| `201` | Created | Successful POST creation request |
-| `204` | No Content | Successful DELETE or preflight OPTIONS |
-| `400` | Bad Request | Malformed JSON syntax or invalid request format |
-| `401` | Unauthorized | Missing or expired authentication token |
-| `403` | Forbidden | Insufficient role/permissions for resource |
-| `404` | Not Found | Route or entity does not exist |
-| `405` | Method Not Allowed | Route exists but requested HTTP verb is unsupported (returns `Allow:` header) |
-| `409` | Conflict | Duplicate unique constraint violation (e.g. duplicate email/slug) |
-| `422` | Unprocessable Entity | Form or payload validation failure |
-| `429` | Too Many Requests | Rate limit exceeded (returns `Retry-After:` header) |
-| `500` | Internal Server Error | Uncaught server/database exception |
-| `503` | Service Unavailable | Maintenance mode or database connection down |
-
----
-
-## 4. Implemented Phase 4 Endpoints
-
-### 4.1 Root API Info
-* **Method**: `GET`
-* **Route**: `/api`
-* **Description**: Returns basic platform API info, active version, and endpoint catalogue.
-
-### 4.2 System Health Check
-* **Method**: `GET`
-* **Route**: `/api/v1/health` (also aliased at `/api/health`)
-* **Description**: Verifies API availability, server timestamp, PHP version, and live MySQL PDO connectivity.
-* **Example Response**:
-```json
-{
-  "success": true,
-  "statusCode": 200,
-  "message": "Core PHP API Server is active and operational",
-  "timestamp": "2026-08-18T08:00:00Z",
-  "data": {
-    "status": "healthy",
-    "api": {
-      "name": "Islamic Online Learning Platform API",
-      "version": "v1",
-      "environment": "development",
-      "serverTime": "2026-08-18T08:00:00Z",
-      "phpVersion": "8.2.12"
-    },
-    "database": {
-      "type": "MySQL / PDO (InnoDB)",
-      "connected": true,
-      "serverVersion": "10.4.32-MariaDB",
-      "message": "MySQL reachable via TCP/IP"
-    },
-    "phase": "Phase 4 — Core PHP Backend Foundation & API Architecture"
-  }
-}
-```
-
-### 4.3 Development Test (GET)
-* **Method**: `GET`
-* **Route**: `/api/v1/test`
-* **Guard**: Disabled in production (`APP_ENV !== 'development'`)
-* **Description**: Echoes client IP, query parameters, and timestamp.
-
-### 4.4 Development Test (POST Validation)
+### 4.1 Register Public Student
 * **Method**: `POST`
-* **Route**: `/api/v1/test`
-* **Guard**: Disabled in production (`APP_ENV !== 'development'`)
-* **Headers**: `Content-Type: application/json`
-* **Body**:
+* **Route**: `/api/v1/auth/register`
+* **Access**: Public
+* **Payload**:
 ```json
 {
-  "name": "Ahmad Bilal",
-  "email": "ahmad@example.com",
-  "role": "TEACHER"
+  "first_name": "Tariq",
+  "last_name": "Ziyad",
+  "email": "tariq@example.com",
+  "phone": "+1234567890",
+  "password": "SecurePassword123!",
+  "password_confirmation": "SecurePassword123!"
 }
 ```
 * **Response (`201 Created`)**:
@@ -143,33 +93,141 @@ All API responses strictly adhere to a consistent JSON envelope.
 {
   "success": true,
   "statusCode": 201,
-  "message": "Payload validated successfully",
-  "timestamp": "2026-08-18T08:00:00Z",
+  "message": "Registration successful. Welcome to the Islamic Online Learning Platform!",
   "data": {
-    "received": {
-      "name": "Ahmad Bilal",
-      "email": "ahmad@example.com",
-      "role": "TEACHER"
+    "user": {
+      "id": 1,
+      "role_id": 4,
+      "first_name": "Tariq",
+      "last_name": "Ziyad",
+      "email": "tariq@example.com",
+      "role_name": "STUDENT"
     },
-    "clientIp": "127.0.0.1"
+    "tokens": {
+      "accessToken": "eyJhbGciOi...",
+      "refreshToken": "7f8b9a...",
+      "tokenType": "Bearer",
+      "expiresIn": 900
+    }
   }
 }
 ```
 
+### 4.2 Login
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/login`
+* **Access**: Public
+* **Payload**:
+```json
+{
+  "email": "tariq@example.com",
+  "password": "SecurePassword123!"
+}
+```
+* **Security**: Generic `Invalid email or password.` returned for both unknown emails and wrong passwords to eliminate user enumeration.
+
+### 4.3 Refresh Access Token
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/refresh`
+* **Access**: Public (requires valid active refresh token)
+* **Payload**:
+```json
+{
+  "refreshToken": "7f8b9a..."
+}
+```
+* **Behavior**: Rotates refresh token (revokes submitted token and issues new refresh + access token).
+
+### 4.4 Logout
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/logout`
+* **Access**: Public / Authenticated
+* **Payload**:
+```json
+{
+  "refreshToken": "7f8b9a..."
+}
+```
+* **Behavior**: Revokes submitted refresh token.
+
+### 4.5 Get Current User Profile (`/auth/me`)
+* **Method**: `GET`
+* **Route**: `/api/v1/auth/me`
+* **Access**: Protected (`AuthenticationMiddleware`)
+* **Header**: `Authorization: Bearer <accessToken>`
+* **Response (`200 OK`)**:
+```json
+{
+  "success": true,
+  "statusCode": 200,
+  "message": "Current user profile retrieved.",
+  "data": {
+    "user": {
+      "id": 1,
+      "first_name": "Tariq",
+      "last_name": "Ziyad",
+      "email": "tariq@example.com",
+      "role_name": "STUDENT",
+      "role_label": "Student",
+      "status": "ACTIVE"
+    }
+  }
+}
+```
+
+### 4.6 Change Password
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/change-password`
+* **Access**: Protected (`AuthenticationMiddleware`)
+* **Payload**:
+```json
+{
+  "current_password": "SecurePassword123!",
+  "new_password": "NewSecurePassword456!",
+  "new_password_confirmation": "NewSecurePassword456!"
+}
+```
+* **Behavior**: Verifies current password, updates hash with Bcrypt, revokes all active refresh tokens for the user.
+
+### 4.7 Request Password Reset
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/forgot-password`
+* **Access**: Public
+* **Payload**: `{"email": "tariq@example.com"}`
+* **Security**: Response never reveals if email exists.
+
+### 4.8 Complete Password Reset
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/reset-password`
+* **Access**: Public
+* **Payload**:
+```json
+{
+  "token": "64_character_hex_token",
+  "password": "FinalPassword789!",
+  "password_confirmation": "FinalPassword789!"
+}
+```
+
+### 4.9 Verify Email
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/verify-email`
+* **Access**: Public
+* **Payload**: `{"token": "64_character_hex_token"}`
+
+### 4.10 Resend Verification Link
+* **Method**: `POST`
+* **Route**: `/api/v1/auth/resend-verification`
+* **Access**: Public
+* **Payload**: `{"email": "tariq@example.com"}`
+
 ---
 
-## 5. Security & Middleware Pipeline
+## 5. System & Health Endpoints
 
-1. **CORS Middleware (`CorsMiddleware`)**:
-   * Validates `Origin` against `ALLOWED_ORIGINS` in `.env`.
-   * Handles preflight `OPTIONS` requests immediately with HTTP 204.
-2. **Security Headers Middleware (`SecurityHeadersMiddleware`)**:
-   * `X-Content-Type-Options: nosniff`
-   * `X-Frame-Options: SAMEORIGIN`
-   * `X-XSS-Protection: 1; mode=block`
-   * `Referrer-Policy: strict-origin-when-cross-origin`
-   * `Permissions-Policy: camera=(), microphone=(), geolocation=()`
-3. **Logging Middleware (`LoggingMiddleware`)**:
-   * Automatically records incoming HTTP method, path, IP, and user-agent in `storage/logs/app.log`.
-4. **Rate Limiting Foundation (`RateLimitMiddleware`)**:
-   * Sends `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers.
+| Method | Route | Description |
+|---|---|---|
+| `GET` | `/api` | API catalogue & version info |
+| `GET` | `/api/v1/health` | Live service & database health check |
+| `GET` | `/api/v1/test` | Development echo endpoint |
+| `POST` | `/api/v1/test` | Development validation test endpoint |

@@ -5,8 +5,8 @@
 declare(strict_types=1);
 
 define('PROJECT_ROOT', dirname(__DIR__, 2));
-require_once PROJECT_ROOT . '/server/helpers/Env.php';
-require_once PROJECT_ROOT . '/server/config/Database.php';
+require_once PROJECT_ROOT . '/server/src/Core/Autoloader.php';
+\App\Core\Autoloader::register(PROJECT_ROOT . '/server');
 
 use App\Config\Database;
 use App\Helpers\Env;

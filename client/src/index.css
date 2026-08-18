@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --primary: #0f5132;
+    --primary-dark: #0a3622;
+    --primary-light: #d1e7dd;
+    --accent: #d4af37;
+    --accent-hover: #b89628;
+    --bg-main: #f8f9fa;
+    --text-main: #1f2937;
+    --text-muted: #6b7280;
+  }
+
+  body {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    background-color: var(--bg-main);
+    color: var(--text-main);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+}
